@@ -1,5 +1,7 @@
 # 影像資料流與方案 B：已完成實作及本機驗證報表
 
+> 歷史紀錄：本機實作與 CPU 對照。見[報表索引](../agent-handoff.md#歷史報表索引) · [測試摘要](implementation-validation-2026-10-12.json) · [CPU 成片指標](scheme-b-cpu-evidence.json)
+
 證據日期：2026-10-12（Asia/Taipei）。整理日期：2026-10-13。
 交接程式基準：`71b4ed294100efcf81446cd3d50eb07c9f559a01`。
 

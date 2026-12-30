@@ -1,5 +1,7 @@
 # 歷史驗證報表：截至 2026-10-10
 
+> 歷史彙整：區分本機回歸、使用者提供的 T4 日誌及中止的長片。見[報表索引](../agent-handoff.md#歷史報表索引) · [現行測試指南](../new-testing-plan.md)
+
 整理日期：2026-10-13（Asia/Taipei）。本報表保留整理前 `MR_VALIDATION.md`、README 已完成測量與本機留存分析的結果；
 不包含舊操作步驟，也不代表目前程式重新通過這些測試。
 原文件可由 [71b4ed2 的 MR_VALIDATION.md](https://github.com/delvilo/auto-vertical-reframe/blob/71b4ed294100efcf81446cd3d50eb07c9f559a01/MR_VALIDATION.md)

@@ -1,173 +1,129 @@
-# auto-vertical-reframe
+# wide2short
 
-[English](README.md) | [繁體中文](README.zh-TW.md)
+[繁體中文](README.zh-TW.md) · [Command examples](example.md) · [Developer guide](docs/agent-handoff.md)
 
-Scene-aware CLI for reframing horizontal footage into 9:16 MP4 using subject selection and a smoothed virtual camera.
+Turn a landscape video into a portrait MP4. By default, the camera follows a person and renders 1080×1920 at the source frame rate. Segmentation can skip inference, but the writer still receives each source frame. If the audio ends early, FFmpeg pads it with silence rather than cutting off the video.
 
-## Version 0.2.2
+## Quick start
 
-Removes TorchCodec's unsupported `output_dtype` initialization argument. See [decoder behavior](#video-decoding-and-processing) for defaults, startup fallback, and fatal errors.
-
-After updating a checkout, refresh installed package metadata without changing accelerator dependencies:
-
-```bash
-python3 -m pip install --no-deps -e .
-```
-
-## Features
-
-- **Tracking:** YOLO26 segmentation and ByteTrack for people, pets, and vehicles; PySceneDetect re-evaluates subjects at cuts without guaranteed cross-cut identity.
-- **Framing:** YOLO26n-pose head/body cues, subject ranking/locking, two-person framing, and smoothed pan/zoom.
-- **Adaptive inference:** Optical-flow correction, pose-first composition, lightweight saliency, and on-demand DeepGaze MR; preserves every source frame.
-- **Presets:** `talking_head`, `sports`, `pets`, `cars`; configurable classes and camera limits.
-- **Video:** TorchCodec, optional GPU tensors, FFmpeg/NVENC encoding, audio preservation, debug overlays, and Summary telemetry.
-
-## Quick Start
-
-Requires **Python 3.13+** and system-installed `ffmpeg`. Python 3.12 and older are unsupported. Install inside a compatible environment:
+Run from the checkout in an isolated **Python 3.13+** environment with `ffmpeg` on `PATH`. Use `ffprobe` to inspect the result.
 
 ```bash
 python3 -m pip install -e .
-auto_reframe.py input.mp4 output.mp4 --device auto
+python3 -m reframe input.mp4 output.mp4
 ```
 
-`python3 -m reframe` is an equivalent entry point. See [scenario commands](example.md); use `python3 -m reframe --help` for all options.
+Use different paths for input, output and any debug preview. The first run may download model weights. For a CPU-only machine, use the [CPU recipe](example.md#cpu-only) to skip the default CUDA decoder probe.
 
-`requirements.txt` pins Ultralytics and tracking dependencies. Keep a single OpenCV provider (`opencv-python`): headless/contrib distributions can overwrite the shared `cv2` bindings. PyTorch/TorchVision must match each other and the accelerator build. Python version alone does not establish CUDA wheel compatibility.
+The distribution is `auto-vertical-reframe` 0.2.2. Both `auto-reframe` and `auto_reframe.py` invoke the same CLI as `python3 -m reframe`. Run `python3 -m reframe --help` for all public options or `python3 -m reframe --diagnose-env` to inspect the environment. After a checkout update, refresh metadata with `python3 -m pip install --no-deps -e .` only if dependencies are already satisfied.
 
 ### Colab installation
 
-From a Colab code cell, with the checkout at `/content/auto-vertical-reframe`:
+In a fresh runtime, point this cell at your checkout:
 
 ```python
-!python3 -u /content/auto-vertical-reframe/install_colab.py
+!python3 -u /content/wide2short/install_colab.py
 ```
 
-The installer removes legacy `mediapipe` and cached weights, replaces overlapping OpenCV providers, preserves PyTorch/TorchVision versions (including CUDA tags), and installs editable. A fresh subprocess checks imports/CUDA; the installer does not select accelerator builds. Restart the kernel if affected packages were imported.
+[The installer](install_colab.py) removes MediaPipe and two old cached models, replaces overlapping OpenCV packages with `opencv-python`, and preserves installed PyTorch and TorchVision builds. It checks imports and reports CUDA availability in a new process. Restart the kernel if you already imported the affected packages. Keep the checkout for the editable install.
 
-## Video Decoding and Processing
+TorchCodec is optional and **not installed by [requirements.txt](requirements.txt)**. For NVDEC, match the wheel to the actual Python, PyTorch and CUDA builds and provide loadable FFmpeg shared libraries. A working `ffmpeg` command alone is insufficient. See [T4 setup and checks](docs/t4-validation.md).
 
-Defaults: `--video-decoder torchcodec`, `--decode-device cuda:0`, `--decode-batch-size 4`, `--frame-processing reference`. TorchCodec needs a wheel matching PyTorch/CUDA and loadable FFmpeg shared libraries. CUDA decoding targets NVDEC; requesting CUDA is not proof of hardware placement.
+## Choose the framing
 
-| Mode | Behavior |
-| :--- | :--- |
-| Default / stage1 | Sequential TorchCodec decoding; reference NumPy model/render path |
-| `--frame-processing tensor` / stage2 | GPU preprocessing, DeepGaze small tensor window, crop/resize; supports PyTorch `.pt` YOLO checkpoints and ByteTrack |
-| `--video-decoder opencv` / baseline | Bypasses TorchCodec probing and decodes directly with OpenCV |
+| Goal | Options | What to expect |
+| --- | --- | --- |
+| Pick subjects | `--preset` | `talking_head` targets people by default. `sports`, `pets` and `cars` change the classes and camera limits. Override targets with `--classes`. |
+| Stay with the initial subject | `--lock-first-subject` | A cut triggers re-evaluation. The same track ID may not survive a cut or prolonged occlusion. |
+| Keep two people in view | `--two-person-framing` | [Podcast example](example.md#two-person-podcast) with switching and hold controls. |
+| Reduce small movements | `--dead-zone`, `--pan-time` | Pan dead zone is a fraction of crop width and height, default `0` for every preset. Zoom has a separate dead zone. |
+| Stop zoom changes | `--fixed-zoom` | Choose a value within the preset's zoom range. [Fixed zoom example](example.md#fixed-zoom-and-initial-subject). |
+| Change output | `--output-width`, `--output-height`, `--video-encoder`, `--crf`, `--audio-bitrate` | Use even dimensions of at least 64 pixels. Encoding defaults to `auto`; `--post-restore` opts into denoising and sharpening. |
 
-Both processing paths preserve source frame counts and audio synchronization. GPU and decoder commands are in [examples](example.md#decoder-and-processing-modes).
+### `--precrop`: inference region
+
+Only use `--precrop` when the subject stays in a known area. Detection, pose and saliency never search outside it, even when the subject leaves. The final crop can extend beyond it because rendering uses the original frame. Model resizing means half the input width need not halve the work.
+
+| Setting | Horizontal span, full height | x bounds at 3840×2160 |
+| --- | --- | --- |
+| Omit the flag | 0–100% | 0–3840 |
+| `left` | 0–50% | 0–1920 |
+| `middle` | 25–75% | 960–2880 |
+| `right` | 50–100% | 1920–3840 |
+
+## Video decoding and processing
+
+Decoding, model inference and encoding select devices independently. `--device 0` requests GPU 0 for YOLO, not for every stage. See [decoder commands](example.md#decoder-and-processing-modes).
+
+| Path | Selection | Processing |
+| --- | --- | --- |
+| Default | `--video-decoder torchcodec --decode-device cuda:0` | Sequential batches of 4, configurable with `--decode-batch-size` from 1 to 8. `--frame-processing reference` uses NumPy images. |
+| Tensor | `--frame-processing tensor` | Requires TorchCodec, PyTorch `.pt` YOLO weights and ByteTrack. Keeps preprocessing, the small DeepGaze window and crop/resize on tensors. |
+| OpenCV | `--video-decoder opencv` | Skips TorchCodec entirely. Use `reference`, not `tensor`. |
 
 ### Fallback and failure boundaries
 
-- **Startup only:** TorchCodec import, initialization, or first-batch validation failures (`ImportError`, `OSError`, `RuntimeError`, `TypeError`, `AssertionError`) log a warning with the full native traceback and restart decoding from frame 1 using OpenCV.
-- **Tensor downgrade:** Startup fallback changes requested tensor processing to `reference` (NumPy models/rendering).
-- **Fatal:** VFR / `ValueError` and decode failures after first-batch validation stop processing; they do not trigger fallback or replay.
-- **Timestamp validation:** TorchCodec checks sequential presentation timestamps and rejects non-CFR streams. OpenCV uses the container-reported FPS and cannot establish per-frame timestamp validation.
-- **Hardware validation:** Collectors require verified NVDEC placement (`nvdec_verified`) and reject CPU or OpenCV fallback, unlike routine CLI runs.
+- During import, construction or validation of the first batch, `ImportError`, `OSError`, `RuntimeError`, `TypeError` or `AssertionError` logs a warning with the native traceback. OpenCV restarts at frame 1 and `tensor` becomes `reference`. This does not move models to CPU.
+- `ValueError` and decode failures after the first batch stop the run. There is no midstream replay.
+- TorchCodec checks presentation timestamps against the header FPS, falling back to the content average when the header rate is absent. It allows 1 ms rounding and warns on forward gaps of 1–4 whole frame slots, at most 10 slots per file. It does not insert frames. Later images therefore appear earlier than their source timestamps. Other discontinuities and off-grid VFR fail. OpenCV uses reported FPS without this per-frame check.
 
-### Reading Summary diagnostics
+### Read the Summary
 
-The `video_io` block separates intent from execution:
+Keep stderr, stdout and FFmpeg diagnostics. Inspect `Summary.video_io` before treating a successful render as a hardware result.
 
-| Fields | Meaning |
-| :--- | :--- |
-| `requested_decoder`, `requested_frame_processing` | Requested pipeline |
-| `decoder`, `frame_processing` | Actual pipeline after any startup fallback |
-| `decoder_fallback`, `decoder_fallback_reason` | Whether startup fallback occurred and why; reason is a string or `null` |
-| `cpu_fallback` | Separate native CUDA fallback diagnostic; not the OpenCV startup-fallback flag |
+| Question | Fields |
+| --- | --- |
+| Did the pipeline change? | Compare `requested_decoder` and `requested_frame_processing` with `decoder` and `frame_processing`. Check `decoder_fallback` and `decoder_fallback_reason`. |
+| Did TorchCodec use NVDEC? | `actual_device` must match the requested CUDA device, `cpu_fallback_status_known` must be true and `cpu_fallback` false. CPU fallback is distinct from switching to OpenCV. |
+| Why does FPS differ? | TorchCodec reports `fps_source`, `source_fps`, `metadata_fps`, `gap_count` and `pts_offset_frames`. Both gap counters count missing slots, not events. |
 
-Summary also reports tier decisions, actual neural forward calls, cache ages, and hardware placement. Keep stdout/stderr and native tracebacks visible; a successful output file alone does not establish GPU execution.
+For output, compare `frames_processed` with the intended frame count and `video_encoder_actual` with `video_encoder_requested` at the top level. For a visible tracking problem, [save a debug preview](example.md#debug-preview-and-bounded-validation).
 
-## Pose and Subject Framing
+## Tune tracking and inference
 
-`yolo26n-seg.pt` supplies segmentation and ByteTrack observations. `yolo26n-pose.pt` processes person ROI batches into 17 COCO keypoints. Stable tracking prioritizes the locked subject; cuts or subject competition expand pose analysis.
+### Pose and subject framing
 
-Head bounds come from confident nose/eye/ear keypoints, not a separate face detector; insufficient cues fall back to person bounds/masks. Turned or occluded people can use at least three reliable, geometrically sound shoulder/hip points spanning both regions. Model errors and unavailable explicitly requested model GPUs retain native tracebacks; decoder startup fallback is separate.
+YOLO26 segmentation and ByteTrack supply tracks. Pose estimates the head from nose, eye and ear keypoints, not a separate face detector. If the face is hidden, three reliable shoulder and hip points spanning both groups can establish torso geometry. Boxes and masks remain available when pose cues are weak.
 
-| Option | Default / Purpose |
-| :--- | :--- |
-| `--pose-model` | `yolo26n-pose.pt`; also accepts local COCO-17 person `.pt` checkpoints |
-| `--pose-imgsz` | `640`; positive multiple of 32 |
-| `--pose-conf` | `0.25`; pose person-box confidence |
-| `--keypoint-conf` | `0.35`; individual framing-keypoint confidence |
-| `--pose-batch-size` | `4`; maximum person ROIs per batch |
-| `--cue-interval` | Balanced: `0.2` seconds; soft refresh, deferred when stable |
-| `--pose-max-age` | Balanced: `0.35` seconds; hard cache expiry; `0` forbids cross-frame reuse |
-| `--device` | `auto`; `0` requests the first CUDA GPU, `cpu` forces CPU |
+| Options | Defaults and use |
+| --- | --- |
+| `--seg-model`, `--pose-model` | `yolo26n-seg.pt`, `yolo26n-pose.pt`. For local pose weights use a COCO-17 person `.pt` checkpoint. |
+| `--device`, `--pose-batch-size` | `auto` for YOLO, up to `4` person regions per pose batch. |
+| `--pose-imgsz`, `--pose-conf`, `--keypoint-conf` | `640`, `0.25`, `0.35`. Image size must be a positive multiple of 32. The thresholds apply to person boxes and individual keypoints respectively. |
 
-## Adaptive Segmentation
+### Adaptive segmentation
 
-With `--tracking-profile balanced`, stable detections allow candidate intervals **1 → 2 → 3 → 4 → 6 frames**, subject to the real-measurement age limit. Intervals above 3 require compatible real poses and stable mask evidence. Sparse KLT optical flow and motion prediction correct intermediate frames; cuts, lost subjects, flow failure, or intersections prompt re-detection.
+`--tracking-profile` controls how often models run, independently of the subject preset. Explicit options override the profile regardless of flag order.
 
-| Option | Default / Purpose |
-| :--- | :--- |
-| `--tracking-profile` | `balanced`; alternatives: `conservative`, `fast` |
-| `--seg-max-gap` | Balanced/fast: `6`; conservative: `3`; `1` disables segmentation skipping |
-| `--seg-max-age` | `0.1` seconds; maximum age of real segmentation |
-| `--seg-thumbnail-mode` | `lazy` builds thumbnails when needed; `eager` builds every adaptive frame |
-| `--seg-thumbnail-method` | `gray-area` converts to grayscale before area resize; `bgr-area` resizes BGR first |
-| `--seg-skip-policy` | `primary` lowers priority for distant low-risk secondary tracks; `all` requires all tracks settled |
+| Profile | `--seg-max-gap` in frames | `--seg-max-age` in seconds | `--cue-interval` in seconds | `--pose-max-age` in seconds |
+| --- | ---: | ---: | ---: | ---: |
+| `conservative` | 3 | 0.1 | 0.2 | 0.2 |
+| `balanced` (default) | 6 | 0.1 | 0.2 | 0.35 |
+| `fast` | 6 | 0.1 | 0.25 | 0.4 |
 
-Gaps are ceilings, not guaranteed skips. At the default 0.1-second age limit, 30/60 FPS permit at most 3/6 frames; 29.97/59.94 FPS permit 2/5 (floor, without rounding FPS first). Explicit scheduling flags override profile defaults regardless of flag order. `--seg-max-gap 1` does not disable pose caching; use `--pose-max-age 0` for that.
+These are ceilings. At 0.1 seconds, `balanced` allows at most 3 and 6 frames at 30 and 60 FPS, but 2 and 5 at 29.97 and 59.94 FPS. Stable pose and masks can extend the gap beyond 3. Optical flow corrects intermediate tracks; cuts, crossings, loss or failed flow can force earlier detection.
 
-## Three-Tier Composition and DeepGaze MR
+- `--seg-max-gap 1` requests segmentation every frame. `--pose-max-age 0` separately prevents pose reuse. A soft pose refresh can wait until the hard expiry.
+- `--seg-skip-policy primary` gives less weight to distant low-risk tracks; `all` requires all tracks to settle. Thumbnail defaults are `--seg-thumbnail-mode lazy` and `--seg-thumbnail-method gray-area`.
 
-Tracking stability, pose freshness, motion, and saliency-cache validity determine each frame's tier:
+### Three-tier composition and DeepGaze MR
 
-| Tier | Processing |
-| :--- | :--- |
-| L1 `pose_only` | Reliable fresh pose and masks compose a stable primary subject without saliency inference |
-| L2 `handcrafted` | Partial cues or mild changes use low-resolution spectral residual/motion differences; reliable cache may be reused |
-| L3 `deepgaze` | Ambiguous focus, lost tracking, or non-human targets can require neural saliency |
+L1 uses stable pose and masks. L2 uses low-resolution spectral residuals and motion. L3 can call DeepGaze MR when focus is ambiguous. The temporal window receives **16 consecutive source frames**, including frames without a YOLO call. A scene cut resets the window. A stable clip may never load the model, and an L3 decision can reuse a cache. Check `saliency_actual_forward_calls` for real inference.
 
-A low-resolution ring buffer observes **16 consecutive source frames**, not 16 selected YOLO keyframes. DeepGaze loads and runs only when L3 needs it and the window is complete. Loading only feature weights avoids the 548 MB ImageNet VGG download; this is not a claim of faster steady-state forward passes. A stable clip may never load DeepGaze; L3 frames can reuse cache, so tier counts are not neural-call counts.
+`--saliency-device auto`, `--saliency-max-side 384` and `--saliency-interval 3` control the device, resolution and refresh interval. CUDA uses FP16 autocast by default. Use `--no-saliency-amp` for FP32. A forward failure can disable autocast and use the lightweight method. This is independent of decoder fallback.
 
-| Option | Default / Purpose |
-| :--- | :--- |
-| `--saliency-device` | `auto`; request `cuda` on a GPU runtime |
-| `--saliency-max-side` | `384`; saliency image long-edge limit |
-| `--saliency-interval` | `3`; base refresh interval when saliency is needed |
-| `--saliency-amp` | FP16 autocast on by default; `--no-saliency-amp` requests FP32 |
-| `--post-restore` | Off by default; opt in to FFmpeg denoising and sharpening |
+## Development and validation
 
-## `--precrop`: Inference Region
+| Task | Start here |
+| --- | --- |
+| Run local checks or diagnose a regression | [Test guide](docs/new-testing-plan.md) |
+| Understand current behavior and past evidence | [Handoff and report index](docs/agent-handoff.md) |
+| Review proposed changes, not current behavior | [Refactor plan](docs/refactor-plan.en.md) |
+| Verify NVDEC, NVENC and CUDA on a T4 | [T4 procedure](docs/t4-validation.md) · [Notebook](notebooks/colab-torchcodec.ipynb) |
+| Review 4K portrait clips | [Selection and calibration](4K人像測試_PLAN.md) · [Notebook](notebooks/colab-youtube-validation.ipynb) |
 
-All choices retain full height. Omit the flag for full-frame inference:
+Reports apply only to their recorded snapshots. CPU results, skipped CUDA tests and models with zero calls do not establish current GPU coverage.
 
-| Choice | Horizontal span | x range for 3840×2160 input |
-| :--- | :--- | :--- |
-| Omitted | 0%–100% | 0–3840 |
-| `left` | 0%–50% | 0–1920 |
-| `middle` | 25%–75% | 960–2880 |
-| `right` | 50%–100% | 1920–3840 |
+## Origin and license
 
-Detection, pose, and saliency stay inside the chosen region; the program does not search outside it if the subject leaves. Output crops the full-resolution source and can extend beyond that region. Half-width inference does not guarantee half the compute because model input resizing still applies.
-
-## Camera and Output Controls
-
-Use `--lock-first-subject` for the initial tracked subject, `--fixed-zoom` to disable dynamic zoom, and `--pan-time` for pan response. `--dead-zone` is a fraction of crop width/height and defaults to `0` for every preset; zoom dead zone is independent. Subject lock does not guarantee identity recovery after cuts or long occlusion. See the [fixed-zoom example](example.md#fixed-zoom-and-initial-subject) for a less reactive camera.
-
-`--video-encoder`, `--crf`, and `--audio-bitrate` control encoding. Debug previews use `--save-debug-preview` and `--debug-path`; `--max-frames` bounds a diagnostic run. Avoid claiming speedups from fewer output frames, reduced precision, or missed subjects.
-
-## Validation and Further Documentation
-
-The 2026-10-13 T4 and 4K reports below describe the historical opt-in implementation, **not proof of the current default/fallback pipeline**. The user reported Colab success without new version logs. CPU passes, CUDA skips, and zero real model calls do not establish current GPU validation.
-
-- [Agent handoff](docs/agent-handoff.md): architecture decisions, implementation status, code/test entry points, and continuation steps.
-- [T4 validation specification](docs/t4-validation.md): hardware criteria, commands, and comparison gates.
-- [T4 GPU report, 2026-10-13](docs/reports/t4-2026-10-13-gpu-verified.md): historical NVDEC/NVENC and inference evidence.
-- [YouTube 4K report, 2026-10-13](docs/reports/youtube-validation-2026-10-13-3079cd0d9549.md): source screening, human calibration, and batch results.
-
-Runners and notebooks: [T4 collector](scripts/colab_torchcodec.py) / [Colab](notebooks/colab-torchcodec.ipynb); [4K runner](scripts/youtube_validation.py) / [Colab](notebooks/colab-youtube-validation.ipynb). Collector dataflow `--profiles` and CLI scheduling `--tracking-profile` are separate controls.
-
-After installing dependencies, local regressions cover geometry, pose freshness, temporal ingestion, fallback, scene resets, and FFmpeg pipes:
-
-```bash
-python3 -m unittest discover -s tests -v
-python3 -m unittest test_security test_security_reframe -v
-python3 -c 'import test_torch_load; test_torch_load.test_torch_load_weights_only()'
-```
-
-## Origin and License
-
-Built and maintained with AI. Derived from [KazKozDev/auto-vertical-reframe](https://github.com/KazKozDev/auto-vertical-reframe). [MIT License](LICENSE).
+Built and maintained with AI. Derived from [KazKozDev/auto-vertical-reframe](https://github.com/KazKozDev/auto-vertical-reframe). [MIT license](LICENSE).

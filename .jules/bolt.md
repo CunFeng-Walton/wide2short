@@ -1,7 +1,13 @@
-# Bolt's Journal
+# Bolt's performance notes
 
-Critical learnings on codebase performance, unexpected bottlenecks, and performance patterns.
+## 2025-03-30: spectral residual scaling
 
-## 2025-03-30 - Spectral Residual Complex Spectrum Scaling
-**Learning:** Reconstructing the complex DFT spectrum from magnitude and phase using `cv2.phase(real, imag)` (`atan2`) followed by `np.cos(phase)` and `np.sin(phase)` incurs heavy elementwise trigonometric overhead across 2D spatial frequency grids. Since $\cos(\phi) = \text{real} / M$ and $\sin(\phi) = \text{imag} / M$, the reconstruction simplifies to direct magnitude scaling: `scale = np.exp(spectral_residual) / (magnitude + 1e-6)`.
-**Action:** When working with DFT magnitudes and phases, replace explicit `atan2`, `cos`, and `sin` calls with direct algebraic ratio scaling.
+[Handcrafted saliency](../reframe/saliency/backends/handcrafted.py) needs the
+original direction of each complex DFT coefficient, not its phase angle.
+Computing `cv2.phase` and then `np.cos` and `np.sin` repeats trigonometry
+across the entire frequency grid.
+
+For magnitude `M`, the direction is `(real / M, imag / M)` when `M` is nonzero.
+Scale both components by `np.exp(spectral_residual) / (magnitude + 1e-6)` instead.
+The epsilon avoids division by zero and affects very small coefficients.
+Check the resulting maps, not just the runtime, when changing that guard.

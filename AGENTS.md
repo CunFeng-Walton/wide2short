@@ -1,25 +1,24 @@
 # Development baseline
 
-The user selected **Python 3.13+** as the compatibility baseline on 2026-10-08.
+Start with [the handoff](docs/agent-handoff.md) for current behavior, user
+decisions, evidence and outstanding work. Preserve terminal stdout/stderr,
+native tracebacks and explicit backend telemetry. The saliency baseline is
+DeepGaze MR with the phase-1 modular backend interface.
 
-- Keep `requires-python` at `>=3.13` and use Python 3.13 or newer for development,
-  package installation and verification.
-- Compatibility with Python 3.12 and older is not required. Do not constrain new
-  implementation choices solely to support those versions.
-- Check Python package and accelerator compatibility against the actual Colab
-  interpreter, installed PyTorch/torchvision builds and GPU. A newer Python
-  version does not imply that every third-party CUDA wheel is available.
-- Record the versions actually tested; do not claim that every future Python
-  release has already been verified.
+Use **Python 3.13+** for development, installation and verification. Keep
+`requires-python` at `>=3.13`, as selected on 2026-10-08. Do not constrain new
+work for Python 3.12 or earlier. Record the versions actually tested. Check
+accelerator wheels against the actual Colab interpreter, PyTorch/torchvision
+builds and GPU, not the Python version alone.
 
-Current saliency baseline: DeepGaze MR with the phase-1 modular backend interface.
-Preserve terminal stdout/stderr, native tracebacks and explicit backend telemetry.
+## Choose the relevant guide
 
-# Continuation and validation
+- For local checks and regression triage, use the [test guide](docs/new-testing-plan.md).
+- Before refactoring configuration, decoder fallback or scheduling, read the
+  [refactor plan](docs/refactor-plan.en.md). Its target behavior is not current behavior.
+- For pending GPU checks and collector commands, follow the [T4 procedure](docs/t4-validation.md).
+  For 4K source eligibility and human review, follow the [portrait plan](4K人像測試_PLAN.md).
 
-Start with [docs/agent-handoff.md](docs/agent-handoff.md) for the current implementation,
-user decisions, retained evidence and the next actionable work. Follow
-[docs/t4-validation.md](docs/t4-validation.md) for pending GPU checks and collector commands.
-Reports in `docs/reports/` and the historical T4 report are evidence of their stated
-versions, not instructions to replay old workflows. CPU passes, CUDA skips and
+Use the [report index](docs/agent-handoff.md#歷史報表索引) for evidence of
+specific versions, not instructions to replay. CPU passes, CUDA skips and
 models with zero real calls do not establish T4 validation.

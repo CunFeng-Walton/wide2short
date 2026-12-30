@@ -1,5 +1,7 @@
 # T4 GPU 全流程真實驗證執行報告 (2026-10-13)
 
+> 歷史紀錄：本頁的全片為 1,200 幀、20 秒，非現行規格的 170 秒長片。見[報表索引](../agent-handoff.md#歷史報表索引) · [量測摘要](t4-2026-10-13-gpu-verified.json) · [現行 T4 規格](../t4-validation.md)
+
 - 報告日期：2026-10-13（Asia/Taipei）
 - 執行方式：透過 `colab-operator`（`google-colab-cli`）遠端操作 Google Colab 獨立 T4 Session（`reframe-t4`）
 - 程式基準 Commit：`5534958f57d1e501566f309d8f207e8fea8b628c`
